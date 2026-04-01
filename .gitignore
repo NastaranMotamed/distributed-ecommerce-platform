@@ -1,8 +1,0 @@
-.env
-bin/
-tmp/
-vendor/
-*.log
-.DS_Store
-coverage.out
-dist/
