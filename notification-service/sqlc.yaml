@@ -1,0 +1,10 @@
+version: "1"
+
+packages:
+  - name: "db"
+    path: "internal/database/sqlc"
+    engine: "postgresql"
+    schema:
+      - "migrations"
+    queries:
+      - "query"

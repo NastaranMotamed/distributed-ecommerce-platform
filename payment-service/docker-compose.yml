@@ -1,0 +1,53 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: replace_me
+      POSTGRES_DB: payment_service
+    ports:
+      - "5432:5432"
+    volumes:
+      - payment_db_data:/var/lib/postgresql/data
+
+  rabbitmq:
+    image: rabbitmq:3.11-management
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: replace_me
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  payment-service:
+    build: .
+    ports:
+      - "8083:8083"
+    environment:
+      APP_NAME: payment-service
+      APP_PORT: "8083"
+      APP_DEBUG: "true"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: replace_me
+      DB_NAME: payment_service
+      DB_SSLMODE: disable
+      JWT_SECRET: replace_me
+      RABBITMQ_URL: amqp://guest:replace_me@rabbitmq:5672/
+      RABBITMQ_EXCHANGE: ecommerce.events
+      ORDER_CREATED_QUEUE: payment_order_created
+      ORDER_CREATED_ROUTING_KEY: order.created
+      PAYMENT_COMPLETED_ROUTING_KEY: payment.completed
+      PAYMENT_FAILED_ROUTING_KEY: payment.failed
+      STRIPE_SECRET_KEY: sk_test_placeholder
+      STRIPE_WEBHOOK_SECRET: whsec_placeholder
+      STRIPE_CURRENCY: usd
+    depends_on:
+      - postgres
+      - rabbitmq
+
+volumes:
+  payment_db_data:

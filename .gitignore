@@ -1,0 +1,26 @@
+# Go
+**/vendor/
+**/bin/
+**/*.exe
+**/*.dll
+**/*.so
+**/*.dylib
+**/*.test
+**/*.out
+**/*.log
+
+# Environment
+.env
+.env.*
+
+# Docker
+docker-compose.override.yml
+docker-compose.*.yml
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+
+# Build artifacts
+*.tar

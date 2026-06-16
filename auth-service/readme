@@ -1,0 +1,92 @@
+# Distributed E-Commerce Backend Platform
+
+Microservices-based backend platform built with Go to showcase scalable backend architecture and distributed systems concepts.
+
+## Tech Stack
+
+- Go (Gin)
+- PostgreSQL
+- SQLC
+- JWT
+- Docker
+- golang-migrate
+
+## Services
+
+### Auth Service ✅
+
+Features:
+- User Registration
+- User Login
+- JWT Authentication
+- Protected Routes
+- Health Check Endpoint
+
+### API Endpoints
+
+```http
+POST /register
+POST /login
+GET  /auth/me
+GET  /health
+```
+
+## Architecture
+
+- Microservices Architecture  
+- Database per Service Pattern  
+- Layered Architecture (Handler → Service → Repository)  
+- SQLC for type-safe queries  
+- Dockerized Development Setup  
+
+## Project Structure
+
+```bash
+distributed-ecommerce-platform/
+├── auth-service/
+├── order-service/   # in progress
+└── README.md
+```
+
+## Run Auth Service
+
+```bash
+docker start auth-postgres
+
+migrate -path migrations \
+-database "postgres://postgres:replace_me@localhost:5432/authdb?sslmode=disable" up
+
+cd auth-service
+go run cmd/api/main.go
+```
+
+## API Testing
+
+Endpoints can be tested using Postman or cURL.
+
+### Register
+
+```json
+{
+  "email":"test@gmail.com",
+  "password":"123456"
+}
+```
+
+### Protected Routes
+
+```http
+Authorization: Bearer <JWT_TOKEN>
+```
+
+## Roadmap
+
+- ✅ Auth Service
+- 🔄 Order Service
+- ⏳ gRPC Communication
+- ⏳ Event-Driven Messaging
+- ⏳ Payment Service
+
+## Goal
+
+Demonstrate production-style Go backend development using microservices principles.

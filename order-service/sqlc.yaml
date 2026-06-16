@@ -1,0 +1,10 @@
+version: "2"
+
+sql:
+  - engine: "postgresql"
+    queries: "./query/orders.sql"
+    schema: "./migrations"
+    gen:
+      go:
+        package: "sqlc"
+        out: "./internal/database/sqlc"

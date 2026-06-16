@@ -1,0 +1,184 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: ecommerce_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: replace_me
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce_network
+
+  rabbitmq:
+    image: rabbitmq:3.11-management-alpine
+    container_name: ecommerce_rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: replace_me
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce_network
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: auth-service/Dockerfile
+    container_name: ecommerce_auth_service
+    ports:
+      - "8081:8081"
+    environment:
+      APP_PORT: "8081"
+      APP_DEBUG: "${APP_DEBUG}"
+      DB_URL: "${AUTH_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_USER: "postgres"
+      DB_PASSWORD: "replace_me"
+      DB_NAME: "auth_service"
+      DB_SSLMODE: "disable"
+    volumes:
+      - ./auth-service/.env:/app/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  order-service:
+    build:
+      context: .
+      dockerfile: order-service/Dockerfile
+    container_name: ecommerce_order_service
+    ports:
+      - "8082:8082"
+    environment:
+      APP_PORT: "8082"
+      APP_DEBUG: "${APP_DEBUG}"
+      DB_URL: "${ORDER_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
+      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY}"
+      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY}"
+      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY}"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_USER: "postgres"
+      DB_PASSWORD: "replace_me"
+      DB_NAME: "order_service"
+      DB_SSLMODE: "disable"
+    volumes:
+      - ./order-service/.env:/app/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: payment-service/Dockerfile
+    container_name: ecommerce_payment_service
+    ports:
+      - "8083:8083"
+    environment:
+      APP_NAME: "${APP_NAME_PAYMENT}"
+      APP_PORT: "8083"
+      APP_DEBUG: "${APP_DEBUG}"
+      DB_URL: "${PAYMENT_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
+      ORDER_CREATED_QUEUE: "${ORDER_CREATED_QUEUE}"
+      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY}"
+      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY}"
+      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY}"
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET}"
+      STRIPE_CURRENCY: "${STRIPE_CURRENCY}"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_USER: "postgres"
+      DB_PASSWORD: "replace_me"
+      DB_NAME: "payment_service"
+      DB_SSLMODE: "disable"
+    volumes:
+      - ./payment-service/.env:/app/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: notification-service/Dockerfile
+    container_name: ecommerce_notification_service
+    ports:
+      - "8084:8084"
+    environment:
+      APP_NAME: "${APP_NAME_NOTIFICATION}"
+      APP_PORT: "8084"
+      APP_DEBUG: "${APP_DEBUG}"
+      DB_URL: "${NOTIFICATION_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
+      ORDER_CREATED_QUEUE: "${ORDER_CREATED_QUEUE_NOTIFICATION}"
+      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY}"
+      PAYMENT_COMPLETED_QUEUE: "${PAYMENT_COMPLETED_QUEUE}"
+      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY}"
+      PAYMENT_FAILED_QUEUE: "${PAYMENT_FAILED_QUEUE}"
+      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY}"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_USER: "postgres"
+      DB_PASSWORD: "replace_me"
+      DB_NAME: "notification_service"
+      DB_SSLMODE: "disable"
+    volumes:
+      - ./notification-service/.env:/app/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+networks:
+  ecommerce_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
