@@ -11,4 +11,4 @@ api
 postgres_data/
 rabbitmq_data/
 
-.DS_Store
+.DS_Store.vscode/
