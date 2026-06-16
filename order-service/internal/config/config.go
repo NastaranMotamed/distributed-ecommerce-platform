@@ -7,10 +7,11 @@ import (
 )
 
 type Config struct {
-	AppPort     string `mapstructure:"APP_PORT"`
-	DBURL       string `mapstructure:"DB_URL"`
-	RabbitMQURL string `mapstructure:"RABBITMQ_URL"`
-	JWTSecret   string `mapstructure:"JWT_SECRET"`
+	AppPort         string `mapstructure:"APP_PORT"`
+	DBURL           string `mapstructure:"DB_URL"`
+	AuthGRPCAddress string `mapstructure:"AUTH_GRPC_ADDRESS"`
+	RabbitMQURL     string `mapstructure:"RABBITMQ_URL"`
+	JWTSecret       string `mapstructure:"JWT_SECRET"`
 }
 
 func LoadConfig() (Config, error) {
@@ -19,6 +20,7 @@ func LoadConfig() (Config, error) {
 	viper.AutomaticEnv()
 
 	viper.SetDefault("APP_PORT", "8082")
+	viper.SetDefault("AUTH_GRPC_ADDRESS", "auth-service:50051")
 	viper.SetDefault("RABBITMQ_URL", "amqp://guest:replace_me@localhost:5672/")
 
 	// ReadInConfig is optional - env vars can provide config

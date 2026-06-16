@@ -11,6 +11,7 @@ import (
 
 	sharedEvents "github.com/NastaranMotamed/distributed-ecommerce-platform/shared/events"
 	"github.com/NastaranMotamed/order-service/internal/config"
+	"github.com/NastaranMotamed/order-service/internal/grpcclient"
 	"github.com/NastaranMotamed/order-service/internal/handler"
 	"github.com/NastaranMotamed/order-service/internal/repository"
 	"github.com/NastaranMotamed/order-service/internal/routes"
@@ -19,7 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func NewServer(dbConn *sql.DB, cfg config.Config) *gin.Engine {
+func NewServer(dbConn *sql.DB, cfg config.Config, authClient *grpcclient.Client) *gin.Engine {
 	router := gin.Default()
 
 	router.GET("/health", func(c *gin.Context) {
@@ -42,7 +43,7 @@ func NewServer(dbConn *sql.DB, cfg config.Config) *gin.Engine {
 	)
 
 	// service
-	orderService := service.NewOrderService(orderRepo, publisher)
+	orderService := service.NewOrderService(orderRepo, publisher, authClient)
 
 	// payment event listeners
 	go startPaymentEventConsumers(context.Background(), rabbit, orderService)

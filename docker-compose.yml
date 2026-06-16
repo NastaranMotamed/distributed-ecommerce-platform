@@ -57,6 +57,7 @@ services:
       DB_PASSWORD: "replace_me"
       DB_NAME: "auth_service"
       DB_SSLMODE: "disable"
+      GRPC_PORT: "50051"
     volumes:
       - ./auth-service/.env:/app/.env:ro
     depends_on:
@@ -90,6 +91,7 @@ services:
       DB_PASSWORD: "replace_me"
       DB_NAME: "order_service"
       DB_SSLMODE: "disable"
+      AUTH_GRPC_ADDRESS: "auth-service:50051"
     volumes:
       - ./order-service/.env:/app/.env:ro
     depends_on:

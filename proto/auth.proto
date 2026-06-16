@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package proto;
+
+option go_package = "github.com/NastaranMotamed/distributed-ecommerce-platform/proto;proto";
+
+message ValidateUserRequest {
+  int64 user_id = 1;
+}
+
+message ValidateUserResponse {
+  int64 user_id = 1;
+  string email = 2;
+  string role = 3;
+  bool is_valid = 4;
+}
+
+service AuthService {
+  rpc ValidateUser(ValidateUserRequest) returns (ValidateUserResponse);
+}

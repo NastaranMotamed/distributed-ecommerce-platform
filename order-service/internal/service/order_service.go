@@ -12,6 +12,7 @@ import (
 	sqlc "github.com/NastaranMotamed/order-service/internal/database/sqlc"
 	"github.com/NastaranMotamed/order-service/internal/dto"
 	"github.com/NastaranMotamed/order-service/internal/events"
+	"github.com/NastaranMotamed/order-service/internal/grpcclient"
 	"github.com/NastaranMotamed/order-service/internal/repository"
 )
 
@@ -27,17 +28,20 @@ const (
 )
 
 type OrderService struct {
-	repo      *repository.OrderRepository
-	publisher events.Publisher
+	repo       *repository.OrderRepository
+	publisher  events.Publisher
+	authClient *grpcclient.Client
 }
 
 func NewOrderService(
 	repo *repository.OrderRepository,
 	publisher events.Publisher,
+	authClient *grpcclient.Client,
 ) *OrderService {
 	return &OrderService{
-		repo:      repo,
-		publisher: publisher,
+		repo:       repo,
+		publisher:  publisher,
+		authClient: authClient,
 	}
 }
 
@@ -45,6 +49,22 @@ func (s *OrderService) CreateOrder(
 	ctx context.Context,
 	req dto.CreateOrderRequest,
 ) (sqlc.Order, []sqlc.OrderItem, error) {
+
+	if s.authClient == nil {
+		return sqlc.Order{}, nil, fmt.Errorf("auth gRPC client is not configured")
+	}
+
+	authResp, err := s.authClient.ValidateUser(ctx, req.UserID)
+	if err != nil {
+		return sqlc.Order{}, nil, fmt.Errorf("failed to validate user: %w", err)
+	}
+	if authResp == nil || !authResp.IsValid {
+		return sqlc.Order{}, nil, fmt.Errorf("user validation failed")
+	}
+	if authResp.UserId != req.UserID {
+		return sqlc.Order{}, nil, fmt.Errorf("user id mismatch during validation")
+	}
+
 	if req.UserID <= 0 {
 		return sqlc.Order{}, nil, fmt.Errorf("invalid user id")
 	}

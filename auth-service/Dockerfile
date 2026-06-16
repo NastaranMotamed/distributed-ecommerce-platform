@@ -6,6 +6,7 @@ RUN apk add --no-cache git ca-certificates
 
 COPY shared ./shared
 COPY auth-service ./auth-service
+COPY proto ./proto
 
 WORKDIR /app/auth-service
 
@@ -22,5 +23,6 @@ COPY --from=builder /usr/local/bin/auth-service /usr/local/bin/auth-service
 WORKDIR /app
 
 EXPOSE 8081
+EXPOSE 50051
 
 ENTRYPOINT ["/usr/local/bin/auth-service"]

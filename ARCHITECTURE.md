@@ -50,6 +50,12 @@ Direct service-to-service communication via HTTP.
 - Order Service → Auth Service (user validation)
 - Payment Service → Order Service (order confirmation)
 
+### gRPC (Internal, Synchronous)
+
+- For low-latency, internal RPC calls between services we add gRPC alongside REST. Currently:
+  - `Order Service` calls `Auth Service` via gRPC `ValidateUser` RPC to synchronously validate users before creating orders.
+  - REST endpoints remain available for external clients; gRPC is only for internal communication.
+
 ### 2. Asynchronous Communication (Message Queue)
 
 Event-driven communication via RabbitMQ.

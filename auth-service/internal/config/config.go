@@ -8,6 +8,7 @@ import (
 
 type Config struct {
 	AppPort   string `mapstructure:"APP_PORT"`
+	GRPCPort  string `mapstructure:"GRPC_PORT"`
 	DBURL     string `mapstructure:"DB_URL"`
 	JWTSecret string `mapstructure:"JWT_SECRET"`
 }
@@ -19,6 +20,7 @@ func LoadConfig() (Config, error) {
 
 	// Set defaults for optional values
 	viper.SetDefault("APP_PORT", "8080")
+	viper.SetDefault("GRPC_PORT", "50051")
 
 	// ReadInConfig is optional - env vars can provide config
 	_ = viper.ReadInConfig()

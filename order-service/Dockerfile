@@ -6,6 +6,7 @@ RUN apk add --no-cache git ca-certificates
 
 COPY shared ./shared
 COPY order-service ./order-service
+COPY proto ./proto
 
 WORKDIR /app/order-service
 

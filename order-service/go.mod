@@ -56,4 +56,10 @@ require (
 	google.golang.org/protobuf v1.36.10 // indirect
 )
 
+require (
+	google.golang.org/grpc v1.81.1
+)
+
+replace github.com/NastaranMotamed/distributed-ecommerce-platform/proto => ../proto
+
 replace github.com/NastaranMotamed/distributed-ecommerce-platform/shared => ../shared
