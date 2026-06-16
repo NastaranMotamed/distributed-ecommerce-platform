@@ -1,26 +1,14 @@
-# Go
-**/vendor/
-**/bin/
-**/*.exe
-**/*.dll
-**/*.so
-**/*.dylib
-**/*.test
-**/*.out
-**/*.log
-
-# Environment
 .env
 .env.*
+**/.env
 
-# Docker
-docker-compose.override.yml
-docker-compose.*.yml
+*.log
+*.vsix
+api
+*.exe
+*.out
 
-# IDE
-.vscode/
-.idea/
+postgres_data/
+rabbitmq_data/
+
 .DS_Store
-
-# Build artifacts
-*.tar
