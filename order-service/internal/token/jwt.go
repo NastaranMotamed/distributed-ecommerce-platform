@@ -43,13 +43,13 @@ func (m *JWTManager) Generate(userID int64, email string) (string, error) {
 func (m *JWTManager) Verify(tokenString string) (*UserClaims, error) {
 	t, err := jwt.ParseWithClaims(tokenString, &UserClaims{}, func(token *jwt.Token) (any, error) {
 		return []byte(m.secretKey), nil
-	})
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 	if err != nil {
 		return nil, err
 	}
 
 	claims, ok := t.Claims.(*UserClaims)
-	if !ok || !t.Valid {
+	if !ok || !t.Valid || claims.UserID <= 0 {
 		return nil, errors.New("invalid token")
 	}
 

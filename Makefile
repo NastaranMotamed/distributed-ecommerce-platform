@@ -1,3 +1,6 @@
+COMPOSE ?= docker compose
+SERVICES := auth order payment notification catalog
+
 .PHONY: help build build-prod up down logs clean restart health ps
 
 help:
@@ -5,7 +8,7 @@ help:
 	@echo ""
 	@echo "Development Commands:"
 	@echo "  make build          - Build all services (development mode)"
-	@echo "  make up             - Start all services"
+	@echo "  make up             - Initialize databases, migrate, and start services"
 	@echo "  make down           - Stop all services"
 	@echo "  make restart        - Restart all services"
 	@echo "  make logs           - View all service logs"
@@ -18,7 +21,7 @@ help:
 	@echo "  make logs-notify    - View notification-service logs"
 	@echo ""
 	@echo "Database Commands:"
-	@echo "  make db-migrate     - Run database migrations"
+	@echo "  make db-migrate     - Initialize and migrate all five databases"
 	@echo "  make db-reset       - Reset all databases"
 	@echo ""
 	@echo "Utilities:"
@@ -28,86 +31,79 @@ help:
 
 build:
 	@echo "Building all services..."
-	docker-compose build
+	$(COMPOSE) build
 
 build-prod:
 	@echo "Building all services (production mode)..."
-	docker-compose build --no-cache
+	$(COMPOSE) build --no-cache
 
 up:
-	@echo "Starting all services..."
-	docker-compose up -d
-	@sleep 3
-	@make health
+	@$(MAKE) db-migrate
+	@$(COMPOSE) up -d --build --wait
+	@$(MAKE) health
 
 down:
 	@echo "Stopping all services..."
-	docker-compose down
+	$(COMPOSE) down
 
 restart:
 	@echo "Restarting all services..."
-	docker-compose restart
+	$(COMPOSE) restart
 
 logs:
 	@echo "Showing logs from all services (Ctrl+C to exit)..."
-	docker-compose logs -f
+	$(COMPOSE) logs -f
 
 logs-auth:
-	docker-compose logs -f auth-service
+	$(COMPOSE) logs -f auth-service
 
 logs-order:
-	docker-compose logs -f order-service
+	$(COMPOSE) logs -f order-service
 
 logs-payment:
-	docker-compose logs -f payment-service
+	$(COMPOSE) logs -f payment-service
 
 logs-notify:
-	docker-compose logs -f notification-service
+	$(COMPOSE) logs -f notification-service
 
 ps:
-	docker-compose ps
+	$(COMPOSE) ps
 
 clean:
 	@echo "Cleaning up all containers and volumes..."
-	docker-compose down -v
+	$(COMPOSE) down -v
 	@echo "Cleanup complete"
 
 health:
-	@echo "Checking service health..."
-	@echo ""
-	@echo "PostgreSQL:"
-	@docker-compose exec -T postgres pg_isready -U postgres || echo "❌ Not healthy"
-	@echo ""
-	@echo "RabbitMQ:"
-	@docker-compose exec -T rabbitmq rabbitmq-diagnostics ping || echo "❌ Not healthy"
-	@echo ""
-	@echo "Auth Service:"
-	@curl -s http://localhost:8081/health | jq . || echo "❌ Not healthy"
-	@echo ""
-	@echo "Order Service:"
-	@curl -s http://localhost:8082/health | jq . || echo "❌ Not healthy"
-	@echo ""
-	@echo "Payment Service:"
-	@curl -s http://localhost:8083/health | jq . || echo "❌ Not healthy"
-	@echo ""
-	@echo "Notification Service:"
-	@curl -s http://localhost:8084/health | jq . || echo "❌ Not healthy"
+	@$(COMPOSE) exec -T postgres sh -c 'pg_isready -U "$$POSTGRES_USER"'
+	@$(COMPOSE) exec -T rabbitmq su-exec rabbitmq rabbitmq-diagnostics -q check_running
+	@$(COMPOSE) exec -T rabbitmq su-exec rabbitmq rabbitmq-diagnostics -q check_port_listener 5672
+	@$(COMPOSE) exec -T rabbitmq su-exec rabbitmq rabbitmq-diagnostics -q check_port_connectivity
+	@set -e; for service in $(SERVICES); do \
+		$(COMPOSE) exec -T $$service-service sh -c 'wget -q -T 5 -O - "http://127.0.0.1:$$APP_PORT/health"'; \
+		echo; \
+	done
 
-# Development Database Commands
-db-migrate:
-	@echo "Running database migrations..."
-	@echo "Note: Ensure services are running with 'make up' first"
-	@echo "Auth Service Migrations:"
-	migrate -path auth-service/migrations -database "postgresql://postgres:replace_me@localhost:5432/auth_service?sslmode=disable" up
-	@echo "Order Service Migrations:"
-	migrate -path order-service/migrations -database "postgresql://postgres:replace_me@localhost:5432/order_service?sslmode=disable" up
-	@echo "Payment Service Migrations:"
-	migrate -path payment-service/migrations -database "postgresql://postgres:replace_me@localhost:5432/payment_service?sslmode=disable" up
+# Explicit, versioned migrations. Direct docker compose up does NOT migrate tables.
+.PHONY: db-init db-migrate db-migrate-auth db-migrate-order db-migrate-payment db-migrate-notification db-migrate-catalog
+
+db-init:
+	@$(COMPOSE) up -d --wait postgres
+	@$(COMPOSE) exec -T postgres bash /docker-entrypoint-initdb.d/init-databases.sh
+
+db-migrate: db-init
+	@set -e; for service in $(SERVICES); do \
+		echo "Migrating $$service database..."; \
+		$(COMPOSE) run --rm migrate-$$service up; \
+	done
+
+db-migrate-auth db-migrate-order db-migrate-payment db-migrate-notification db-migrate-catalog: db-init
+	@$(COMPOSE) run --rm migrate-$(patsubst db-migrate-%,%,$@) up
 
 db-reset:
 	@echo "Resetting all databases..."
-	docker-compose down -v
-	docker-compose up -d postgres rabbitmq
+	$(COMPOSE) down -v
+	$(COMPOSE) up -d postgres rabbitmq
 	@sleep 5
 	@echo "Databases reset. Run 'make up' to start all services"
 
@@ -118,3 +114,12 @@ docker-clean:
 
 .PHONY: all
 all: build up health
+
+MODULES := auth-service order-service payment-service notification-service catalog-service shared proto
+.PHONY: verify proto proto-verify
+verify:
+	@set -e; for module in $(MODULES); do (cd $$module && go vet -mod=readonly ./... && go test -mod=readonly ./... && go test -mod=readonly -race ./... && go build -mod=readonly ./...); done
+proto:
+	protoc -I proto --go_out=paths=source_relative:proto --go-grpc_out=paths=source_relative:proto proto/auth.proto proto/catalog.proto
+proto-verify:
+	@sh scripts/verify-proto.sh

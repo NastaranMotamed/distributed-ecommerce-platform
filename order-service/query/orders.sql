@@ -2,9 +2,10 @@
 INSERT INTO orders (
     user_id,
     status,
-    total_amount
+    total_minor,
+    currency
 ) VALUES (
-    $1, $2, $3
+    $1, $2, $3, $4
 )
 RETURNING *;
 
@@ -13,9 +14,9 @@ INSERT INTO order_items (
     order_id,
     product_name,
     quantity,
-    price
+    product_id, price_minor, currency, line_total_minor
 ) VALUES (
-    $1, $2, $3, $4
+    $1, $2, $3, $4, $5, $6, $7
 )
 RETURNING *;
 

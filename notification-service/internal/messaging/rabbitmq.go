@@ -1,6 +1,9 @@
 package messaging
 
 import (
+	"fmt"
+	"time"
+
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
@@ -11,30 +14,54 @@ type RabbitMQ struct {
 }
 
 func NewRabbitMQ(url string, exchange string) (*RabbitMQ, error) {
-	conn, err := amqp.Dial(url)
-	if err != nil {
-		return nil, err
-	}
-
-	ch, err := conn.Channel()
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-
-	err = ch.ExchangeDeclare(
-		exchange,
-		"topic",
-		true,
-		false,
-		false,
-		false,
-		nil,
+	var (
+		conn *amqp.Connection
+		ch   *amqp.Channel
+		err  error
 	)
-	if err != nil {
-		ch.Close()
-		conn.Close()
-		return nil, err
+
+	for attempt := 1; attempt <= 10; attempt++ {
+		conn, err = amqp.Dial(url)
+		if err == nil {
+			break
+		}
+		if attempt == 10 {
+			return nil, fmt.Errorf("connect to rabbitmq: %w", err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	for attempt := 1; attempt <= 10; attempt++ {
+		ch, err = conn.Channel()
+		if err == nil {
+			break
+		}
+		if attempt == 10 {
+			conn.Close()
+			return nil, fmt.Errorf("open rabbitmq channel: %w", err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	for attempt := 1; attempt <= 10; attempt++ {
+		err = ch.ExchangeDeclare(
+			exchange,
+			"topic",
+			true,
+			false,
+			false,
+			false,
+			nil,
+		)
+		if err == nil {
+			break
+		}
+		if attempt == 10 {
+			ch.Close()
+			conn.Close()
+			return nil, fmt.Errorf("declare rabbitmq exchange: %w", err)
+		}
+		time.Sleep(2 * time.Second)
 	}
 
 	return &RabbitMQ{

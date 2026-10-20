@@ -13,29 +13,37 @@ const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (
     user_id,
     status,
-    total_amount
+    total_minor,
+    currency
 ) VALUES (
-    $1, $2, $3
+    $1, $2, $3, $4
 )
-RETURNING id, user_id, status, total_amount, created_at, updated_at
+RETURNING id, user_id, status, created_at, updated_at, total_minor, currency
 `
 
 type CreateOrderParams struct {
-	UserID      int64
-	Status      string
-	TotalAmount string
+	UserID     int64
+	Status     string
+	TotalMinor int64
+	Currency   string
 }
 
 func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order, error) {
-	row := q.db.QueryRowContext(ctx, createOrder, arg.UserID, arg.Status, arg.TotalAmount)
+	row := q.db.QueryRowContext(ctx, createOrder,
+		arg.UserID,
+		arg.Status,
+		arg.TotalMinor,
+		arg.Currency,
+	)
 	var i Order
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
 		&i.Status,
-		&i.TotalAmount,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotalMinor,
+		&i.Currency,
 	)
 	return i, err
 }
@@ -45,18 +53,21 @@ INSERT INTO order_items (
     order_id,
     product_name,
     quantity,
-    price
+    product_id, price_minor, currency, line_total_minor
 ) VALUES (
-    $1, $2, $3, $4
+    $1, $2, $3, $4, $5, $6, $7
 )
-RETURNING id, order_id, product_name, quantity, price
+RETURNING id, order_id, product_name, quantity, product_id, price_minor, currency, line_total_minor
 `
 
 type CreateOrderItemParams struct {
-	OrderID     int64
-	ProductName string
-	Quantity    int32
-	Price       string
+	OrderID        int64
+	ProductName    string
+	Quantity       int32
+	ProductID      int64
+	PriceMinor     int64
+	Currency       string
+	LineTotalMinor int64
 }
 
 func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams) (OrderItem, error) {
@@ -64,7 +75,10 @@ func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams
 		arg.OrderID,
 		arg.ProductName,
 		arg.Quantity,
-		arg.Price,
+		arg.ProductID,
+		arg.PriceMinor,
+		arg.Currency,
+		arg.LineTotalMinor,
 	)
 	var i OrderItem
 	err := row.Scan(
@@ -72,13 +86,16 @@ func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams
 		&i.OrderID,
 		&i.ProductName,
 		&i.Quantity,
-		&i.Price,
+		&i.ProductID,
+		&i.PriceMinor,
+		&i.Currency,
+		&i.LineTotalMinor,
 	)
 	return i, err
 }
 
 const getOrderByID = `-- name: GetOrderByID :one
-SELECT id, user_id, status, total_amount, created_at, updated_at
+SELECT id, user_id, status, created_at, updated_at, total_minor, currency
 FROM orders
 WHERE id = $1
 `
@@ -90,15 +107,16 @@ func (q *Queries) GetOrderByID(ctx context.Context, id int64) (Order, error) {
 		&i.ID,
 		&i.UserID,
 		&i.Status,
-		&i.TotalAmount,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotalMinor,
+		&i.Currency,
 	)
 	return i, err
 }
 
 const listOrderItemsByOrderID = `-- name: ListOrderItemsByOrderID :many
-SELECT id, order_id, product_name, quantity, price
+SELECT id, order_id, product_name, quantity, product_id, price_minor, currency, line_total_minor
 FROM order_items
 WHERE order_id = $1
 `
@@ -117,7 +135,10 @@ func (q *Queries) ListOrderItemsByOrderID(ctx context.Context, orderID int64) ([
 			&i.OrderID,
 			&i.ProductName,
 			&i.Quantity,
-			&i.Price,
+			&i.ProductID,
+			&i.PriceMinor,
+			&i.Currency,
+			&i.LineTotalMinor,
 		); err != nil {
 			return nil, err
 		}
@@ -133,7 +154,7 @@ func (q *Queries) ListOrderItemsByOrderID(ctx context.Context, orderID int64) ([
 }
 
 const listOrders = `-- name: ListOrders :many
-SELECT id, user_id, status, total_amount, created_at, updated_at
+SELECT id, user_id, status, created_at, updated_at, total_minor, currency
 FROM orders
 ORDER BY created_at DESC
 `
@@ -151,9 +172,10 @@ func (q *Queries) ListOrders(ctx context.Context) ([]Order, error) {
 			&i.ID,
 			&i.UserID,
 			&i.Status,
-			&i.TotalAmount,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TotalMinor,
+			&i.Currency,
 		); err != nil {
 			return nil, err
 		}
@@ -169,7 +191,7 @@ func (q *Queries) ListOrders(ctx context.Context) ([]Order, error) {
 }
 
 const listOrdersByUser = `-- name: ListOrdersByUser :many
-SELECT id, user_id, status, total_amount, created_at, updated_at
+SELECT id, user_id, status, created_at, updated_at, total_minor, currency
 FROM orders
 WHERE user_id = $1
 ORDER BY created_at DESC
@@ -188,9 +210,10 @@ func (q *Queries) ListOrdersByUser(ctx context.Context, userID int64) ([]Order, 
 			&i.ID,
 			&i.UserID,
 			&i.Status,
-			&i.TotalAmount,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TotalMinor,
+			&i.Currency,
 		); err != nil {
 			return nil, err
 		}
@@ -210,7 +233,7 @@ UPDATE orders
 SET status = $2,
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, user_id, status, total_amount, created_at, updated_at
+RETURNING id, user_id, status, created_at, updated_at, total_minor, currency
 `
 
 type UpdateOrderStatusParams struct {
@@ -225,9 +248,10 @@ func (q *Queries) UpdateOrderStatus(ctx context.Context, arg UpdateOrderStatusPa
 		&i.ID,
 		&i.UserID,
 		&i.Status,
-		&i.TotalAmount,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotalMinor,
+		&i.Currency,
 	)
 	return i, err
 }

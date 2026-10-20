@@ -1,9 +1,11 @@
 package events
 
 type OrderCreatedEvent struct {
-	OrderID int64  `json:"order_id"`
-	UserID  int64  `json:"user_id"`
-	Amount  string `json:"amount"`
+	TotalMinor int64  `json:"total_minor"`
+	Currency   string `json:"currency"`
+	OrderID    int64  `json:"order_id"`
+	UserID     int64  `json:"user_id"`
+	Amount     string `json:"amount"`
 }
 
 type PaymentCompletedEvent struct {

@@ -1,3 +1,5 @@
+> Historical design walkthrough: examples below describe an earlier implementation. Use [README.md](README.md) and [CONFIGURATION.md](CONFIGURATION.md) for the verified API. Current payments accept only an order ID, obtain pricing from the stored Catalog-backed order, and require the authenticated owner. Do not run legacy client-amount or event-triggered payment examples.
+
 # Stripe Integration - آموزش جامع
 
 ## فهرست مطالب

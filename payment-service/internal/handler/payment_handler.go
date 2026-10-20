@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"payment-service/internal/orderclient"
+	"shared/health"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -13,8 +16,9 @@ import (
 )
 
 type PaymentHandler struct {
-	service *service.PaymentService
-	logger  *logrus.Entry
+	HealthChecks []health.Check
+	service      *service.PaymentService
+	logger       *logrus.Entry
 }
 
 func NewPaymentHandler(service *service.PaymentService, logger *logrus.Logger) *PaymentHandler {
@@ -25,10 +29,14 @@ func NewPaymentHandler(service *service.PaymentService, logger *logrus.Logger) *
 }
 
 func (h *PaymentHandler) Health(c *gin.Context) {
-	c.JSON(http.StatusOK, dto.APIResponse{Success: true, Message: "service is healthy"})
+	health.Handler(h.HealthChecks...)(c.Writer, c.Request)
 }
 
 func (h *PaymentHandler) CreatePayment(c *gin.Context) {
+	if c.GetInt64("userID") <= 0 {
+		c.JSON(401, dto.APIResponse{Error: "authentication required"})
+		return
+	}
 	var request dto.CreatePaymentRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		h.logger.WithError(err).Warn("invalid create payment request")
@@ -42,10 +50,15 @@ func (h *PaymentHandler) CreatePayment(c *gin.Context) {
 		}
 	}
 
-	payment, err := h.service.CreatePayment(c.Request.Context(), request)
+	payment, err := h.service.CreatePayment(c.Request.Context(), request, c.GetHeader("Authorization"))
 	if err != nil {
 		h.logger.WithError(err).Error("failed to create payment")
-		c.JSON(http.StatusInternalServerError, dto.APIResponse{Success: false, Error: err.Error()})
+		status, message := http.StatusInternalServerError, "payment request failed"
+		var controlled *orderclient.Error
+		if errors.As(err, &controlled) {
+			status, message = controlled.Status, controlled.Message
+		}
+		c.JSON(status, dto.APIResponse{Success: false, Error: message})
 		return
 	}
 
@@ -66,6 +79,14 @@ func (h *PaymentHandler) GetPaymentByID(c *gin.Context) {
 		return
 	}
 
+	if c.GetInt64("userID") <= 0 {
+		c.JSON(401, dto.APIResponse{Error: "authentication required"})
+		return
+	}
+	if payment.UserID != c.GetInt64("userID") {
+		c.JSON(403, dto.APIResponse{Error: "payment access denied"})
+		return
+	}
 	c.JSON(http.StatusOK, dto.APIResponse{Success: true, Message: "payment retrieved", Data: payment})
 }
 
@@ -83,6 +104,14 @@ func (h *PaymentHandler) GetPaymentByOrderID(c *gin.Context) {
 		return
 	}
 
+	if c.GetInt64("userID") <= 0 {
+		c.JSON(401, dto.APIResponse{Error: "authentication required"})
+		return
+	}
+	if payment.UserID != c.GetInt64("userID") {
+		c.JSON(403, dto.APIResponse{Error: "payment access denied"})
+		return
+	}
 	c.JSON(http.StatusOK, dto.APIResponse{Success: true, Message: "payment retrieved", Data: payment})
 }
 
@@ -102,7 +131,7 @@ func (h *PaymentHandler) Webhook(c *gin.Context) {
 
 	if err := h.service.HandleStripeWebhook(c.Request.Context(), rawBody, signature); err != nil {
 		h.logger.WithError(err).Error("stripe webhook handling failed")
-		c.JSON(http.StatusBadRequest, dto.APIResponse{Success: false, Error: err.Error()})
+		c.JSON(http.StatusBadRequest, dto.APIResponse{Success: false, Error: "webhook processing failed"})
 		return
 	}
 

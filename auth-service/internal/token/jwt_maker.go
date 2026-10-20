@@ -69,7 +69,7 @@ func (m *JWTMaker) Verify(tokenStr string) (*Payload, error) {
 			}
 
 			return []byte(m.secretKey), nil
-		},
+		}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(),
 	)
 
 	if err != nil {
@@ -77,7 +77,7 @@ func (m *JWTMaker) Verify(tokenStr string) (*Payload, error) {
 	}
 
 	payload, ok := token.Claims.(*Payload)
-	if !ok {
+	if !ok || !token.Valid || payload.UserID <= 0 {
 		return nil, fmt.Errorf("invalid token claims")
 	}
 

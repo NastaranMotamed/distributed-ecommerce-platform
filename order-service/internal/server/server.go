@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"github.com/NastaranMotamed/distributed-ecommerce-platform/shared/health"
+	"github.com/NastaranMotamed/order-service/internal/catalogclient"
 	"log"
 	"time"
 
@@ -11,7 +14,7 @@ import (
 
 	sharedEvents "github.com/NastaranMotamed/distributed-ecommerce-platform/shared/events"
 	"github.com/NastaranMotamed/order-service/internal/config"
-	"github.com/NastaranMotamed/order-service/internal/grpcclient"
+	grpcclient "github.com/NastaranMotamed/order-service/internal/grpc"
 	"github.com/NastaranMotamed/order-service/internal/handler"
 	"github.com/NastaranMotamed/order-service/internal/repository"
 	"github.com/NastaranMotamed/order-service/internal/routes"
@@ -21,29 +24,39 @@ import (
 )
 
 func NewServer(dbConn *sql.DB, cfg config.Config, authClient *grpcclient.Client) *gin.Engine {
+	if !cfg.AppDebug {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	router := gin.Default()
-
-	router.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok"})
-	})
+	router.SetTrustedProxies(nil)
 
 	// repo
 	orderRepo := repository.NewOrderRepository(dbConn)
 
 	// rabbitmq
-	rabbit, err := sharedMessaging.NewConnection(cfg.RabbitMQURL, sharedMessaging.Exchange)
+	rabbit, err := sharedMessaging.NewConnection(cfg.RabbitMQURL, cfg.RabbitMQExchange)
 	if err != nil {
 		log.Fatal("failed to connect rabbitmq:", err)
 	}
 
+	router.GET("/health", gin.WrapF(health.Handler(dbConn.PingContext, func(context.Context) error {
+		if rabbit.Conn.IsClosed() || rabbit.Channel.IsClosed() {
+			return errors.New("broker unavailable")
+		}
+		return nil
+	})))
 	// publisher
 	publisher := sharedMessaging.NewPublisher(
 		rabbit.Channel,
-		sharedMessaging.Exchange,
+		cfg.RabbitMQExchange,
 	)
 
 	// service
-	orderService := service.NewOrderService(orderRepo, publisher, authClient)
+	catalogClient, err := catalogclient.New(cfg.CatalogGRPCAddress)
+	if err != nil {
+		log.Fatal("catalog client initialization failed")
+	}
+	orderService := service.NewOrderService(orderRepo, publisher, authClient, catalogClient)
 
 	// payment event listeners
 	go startPaymentEventConsumers(context.Background(), rabbit, orderService)

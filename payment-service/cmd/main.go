@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,6 +12,7 @@ import (
 	"payment-service/internal/config"
 	"payment-service/internal/database"
 	db "payment-service/internal/database/sqlc"
+	"payment-service/internal/orderclient"
 	"payment-service/internal/rabbitmq"
 	"payment-service/internal/repository"
 	"payment-service/internal/service"
@@ -21,7 +23,10 @@ import (
 )
 
 func main() {
-	cfg := config.LoadConfig()
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
 	logger := newLogger(cfg)
 	logger.Info("starting payment-service legacy consumer")
 
@@ -35,8 +40,11 @@ func main() {
 	defer dbConn.Close()
 
 	queries := db.New(dbConn)
-	repo := repository.NewPaymentRepository(queries)
-	stripeClient := stripe.NewClient(cfg.StripeSecretKey, cfg.StripeWebhookSecret)
+	repo := repository.NewPaymentRepository(queries, dbConn)
+	stripeClient, err := stripe.NewClientWithBaseURL(cfg.StripeSecretKey, cfg.StripeWebhookSecret, cfg.StripeAPIBaseURL)
+	if err != nil {
+		log.Fatal("invalid fake Stripe configuration")
+	}
 	rabbitClient, err := rabbitmq.NewClient(cfg.RabbitMQURL, cfg.RabbitMQExchange)
 	if err != nil {
 		logger.Fatalf("failed to connect to rabbitmq: %v", err)
@@ -47,7 +55,7 @@ func main() {
 		logger.Fatalf("failed to setup rabbitmq queues: %v", err)
 	}
 
-	paymentService := service.NewPaymentService(repo, stripeClient, rabbitClient, logger, cfg.StripeCurrency)
+	paymentService := service.NewPaymentService(repo, stripeClient, rabbitClient, logger, cfg.StripeCurrency, orderclient.New(cfg.OrderServiceURL))
 
 	go func() {
 		if err := consumeOrderCreated(ctx, rabbitClient, paymentService, logger, cfg.OrderCreatedQueue); err != nil {

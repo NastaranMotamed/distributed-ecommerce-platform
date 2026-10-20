@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"shared/health"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -12,8 +13,9 @@ import (
 )
 
 type NotificationHandler struct {
-	service *service.NotificationService
-	logger  *logrus.Entry
+	HealthChecks []health.Check
+	service      *service.NotificationService
+	logger       *logrus.Entry
 }
 
 func NewNotificationHandler(service *service.NotificationService, logger *logrus.Logger) *NotificationHandler {
@@ -24,10 +26,14 @@ func NewNotificationHandler(service *service.NotificationService, logger *logrus
 }
 
 func (h *NotificationHandler) Health(c *gin.Context) {
-	c.JSON(http.StatusOK, dto.APIResponse{Success: true, Message: "service is healthy"})
+	health.Handler(h.HealthChecks...)(c.Writer, c.Request)
 }
 
 func (h *NotificationHandler) CreateNotification(c *gin.Context) {
+	if c.GetInt64("userID") <= 0 {
+		c.JSON(401, dto.APIResponse{Error: "authentication required"})
+		return
+	}
 	var request dto.CreateNotificationRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		h.logger.WithError(err).Warn("invalid create notification request")
@@ -65,6 +71,14 @@ func (h *NotificationHandler) GetNotificationByID(c *gin.Context) {
 		return
 	}
 
+	if c.GetInt64("userID") <= 0 {
+		c.JSON(401, dto.APIResponse{Error: "authentication required"})
+		return
+	}
+	if notification.UserID != c.GetInt64("userID") {
+		c.JSON(403, dto.APIResponse{Error: "notification access denied"})
+		return
+	}
 	c.JSON(http.StatusOK, dto.APIResponse{Success: true, Message: "notification retrieved", Data: notification})
 }
 
@@ -75,6 +89,10 @@ func (h *NotificationHandler) ListNotificationsByUserID(c *gin.Context) {
 		return
 	}
 
+	if c.GetInt64("userID") <= 0 {
+		c.JSON(401, dto.APIResponse{Error: "authentication required"})
+		return
+	}
 	if tokenUserID, exists := c.Get("userID"); exists {
 		if id, ok := tokenUserID.(int64); ok && id != userID {
 			c.JSON(http.StatusForbidden, dto.APIResponse{Success: false, Error: "unauthorized"})

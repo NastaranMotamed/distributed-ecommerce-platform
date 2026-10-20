@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"shared/health"
 	"syscall"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"payment-service/internal/database"
 	db "payment-service/internal/database/sqlc"
 	"payment-service/internal/handler"
+	"payment-service/internal/orderclient"
 	"payment-service/internal/rabbitmq"
 	"payment-service/internal/repository"
 	"payment-service/internal/server"
@@ -26,7 +30,10 @@ import (
 )
 
 func main() {
-	cfg := config.LoadConfig()
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
 	logger := newLogger(cfg)
 	logger.Info("starting payment-service")
 
@@ -40,8 +47,11 @@ func main() {
 	defer dbConn.Close()
 
 	queries := db.New(dbConn)
-	repo := repository.NewPaymentRepository(queries)
-	stripeClient := stripe.NewClient(cfg.StripeSecretKey, cfg.StripeWebhookSecret)
+	repo := repository.NewPaymentRepository(queries, dbConn)
+	stripeClient, err := stripe.NewClientWithBaseURL(cfg.StripeSecretKey, cfg.StripeWebhookSecret, cfg.StripeAPIBaseURL)
+	if err != nil {
+		log.Fatal("invalid fake Stripe configuration")
+	}
 	rabbitClient, err := rabbitmq.NewClient(cfg.RabbitMQURL, cfg.RabbitMQExchange)
 	if err != nil {
 		logger.Fatalf("failed to connect to rabbitmq: %v", err)
@@ -52,8 +62,14 @@ func main() {
 		logger.Fatalf("failed to setup rabbitmq queues: %v", err)
 	}
 
-	paymentService := service.NewPaymentService(repo, stripeClient, rabbitClient, logger, cfg.StripeCurrency)
+	paymentService := service.NewPaymentService(repo, stripeClient, rabbitClient, logger, cfg.StripeCurrency, orderclient.New(cfg.OrderServiceURL))
 	paymentHandler := handler.NewPaymentHandler(paymentService, logger)
+	paymentHandler.HealthChecks = []health.Check{dbConn.PingContext, func(context.Context) error {
+		if rabbitClient.Connection.Conn.IsClosed() || rabbitClient.Connection.Channel.IsClosed() {
+			return errors.New("broker unavailable")
+		}
+		return nil
+	}}
 	router := server.NewServer(cfg, paymentHandler, logger)
 
 	go func() {

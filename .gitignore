@@ -1,14 +1,44 @@
 .env
 .env.*
+!.env.example
+!.env.*.example
 **/.env
 
 *.log
 *.vsix
-api
+/bin/
+/dist/
+/build/
 *.exe
 *.out
 
 postgres_data/
 rabbitmq_data/
 
-.DS_Store.vscode/
+.DS_Store
+.vscode/
+.idea/
+~$*
+*.swp
+*.swo
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql.gz
+*.dump
+
+# Legacy protoc output; canonical bindings live directly in proto/.
+/proto/github.com/
+/github.com/
+
+# Local verification/build artifacts.
+/coverage/
+coverage.txt
+*.test
+
+# Local audit reports, drafts, and Python caches are not publication content.
+/PHASE3_VERIFICATION.md
+/INTERVIEW_GUIDE_AND_LEARNING_PLAN.md
+__pycache__/
+*.py[cod]

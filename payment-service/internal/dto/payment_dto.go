@@ -2,9 +2,9 @@ package dto
 
 type CreatePaymentRequest struct {
 	OrderID         int64  `json:"order_id" binding:"required,gt=0"`
-	UserID          int64  `json:"user_id" binding:"required,gt=0"`
-	Amount          string `json:"amount" binding:"required,regexp=^\\d+(\\.\\d{1,2})?$"`
-	Currency        string `json:"currency" binding:"required"`
+	UserID          int64  `json:"-"`
+	Amount          string `json:"amount,omitempty"`
+	Currency        string `json:"currency,omitempty"`
 	PaymentMethodID string `json:"payment_method_id,omitempty"`
 }
 

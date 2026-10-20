@@ -2,6 +2,8 @@ package messaging
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -20,30 +22,54 @@ type Connection struct {
 
 // NewConnection creates a new RabbitMQ connection and channel.
 func NewConnection(url, exchange string) (*Connection, error) {
-	conn, err := amqp.Dial(url)
-	if err != nil {
-		return nil, err
-	}
-
-	ch, err := conn.Channel()
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-
-	err = ch.ExchangeDeclare(
-		exchange,
-		"topic",
-		true,  // durable
-		false, // auto-delete
-		false, // internal
-		false, // no-wait
-		nil,   // args
+	var (
+		conn *amqp.Connection
+		ch   *amqp.Channel
+		err  error
 	)
-	if err != nil {
-		ch.Close()
-		conn.Close()
-		return nil, err
+
+	for attempt := 1; attempt <= 10; attempt++ {
+		conn, err = amqp.Dial(url)
+		if err == nil {
+			break
+		}
+		if attempt == 10 {
+			return nil, fmt.Errorf("connect to rabbitmq: %w", err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	for attempt := 1; attempt <= 10; attempt++ {
+		ch, err = conn.Channel()
+		if err == nil {
+			break
+		}
+		if attempt == 10 {
+			conn.Close()
+			return nil, fmt.Errorf("open rabbitmq channel: %w", err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	for attempt := 1; attempt <= 10; attempt++ {
+		err = ch.ExchangeDeclare(
+			exchange,
+			"topic",
+			true,  // durable
+			false, // auto-delete
+			false, // internal
+			false, // no-wait
+			nil,   // args
+		)
+		if err == nil {
+			break
+		}
+		if attempt == 10 {
+			ch.Close()
+			conn.Close()
+			return nil, fmt.Errorf("declare rabbitmq exchange: %w", err)
+		}
+		time.Sleep(2 * time.Second)
 	}
 
 	return &Connection{

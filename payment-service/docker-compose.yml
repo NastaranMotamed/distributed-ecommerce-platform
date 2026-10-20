@@ -4,25 +4,38 @@ services:
   postgres:
     image: postgres:15
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: replace_me
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
       POSTGRES_DB: payment_service
     ports:
       - "5432:5432"
     volumes:
       - payment_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   rabbitmq:
     image: rabbitmq:3.11-management
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: replace_me
+      RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER:?Set RABBITMQ_USER}"
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}"
     ports:
       - "5672:5672"
       - "15672:15672"
 
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_listener 5672 && rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 10s
+      timeout: 15s
+      retries: 10
+
   payment-service:
-    build: .
+    build:
+      context: ..
+      dockerfile: payment-service/Dockerfile
     ports:
       - "8083:8083"
     environment:
@@ -31,23 +44,25 @@ services:
       APP_DEBUG: "true"
       DB_HOST: postgres
       DB_PORT: "5432"
-      DB_USER: postgres
-      DB_PASSWORD: replace_me
+      DB_USER: "${POSTGRES_USER:?Set POSTGRES_USER}"
+      DB_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
       DB_NAME: payment_service
       DB_SSLMODE: disable
-      JWT_SECRET: replace_me
-      RABBITMQ_URL: amqp://guest:replace_me@rabbitmq:5672/
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL:?Set RABBITMQ_URL}"
       RABBITMQ_EXCHANGE: ecommerce.events
       ORDER_CREATED_QUEUE: payment_order_created
       ORDER_CREATED_ROUTING_KEY: order.created
       PAYMENT_COMPLETED_ROUTING_KEY: payment.completed
       PAYMENT_FAILED_ROUTING_KEY: payment.failed
-      STRIPE_SECRET_KEY: sk_test_placeholder
-      STRIPE_WEBHOOK_SECRET: whsec_placeholder
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET}"
       STRIPE_CURRENCY: usd
     depends_on:
-      - postgres
-      - rabbitmq
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
 volumes:
   payment_db_data:

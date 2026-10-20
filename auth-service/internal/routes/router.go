@@ -1,24 +1,20 @@
 package routes
 
 import (
-	"github.com/gin-gonic/gin"
 	"github.com/NastaranMotamed/auth-service/internal/handler"
 	"github.com/NastaranMotamed/auth-service/internal/middleware"
 	"github.com/NastaranMotamed/auth-service/internal/token"
+	"github.com/gin-gonic/gin"
 )
 
 func RegisterAuthRoutes(
 	r *gin.Engine,
 	h *handler.Handler,
 	jwtMaker *token.JWTMaker,
+	health gin.HandlerFunc,
 ) {
-	
-	r.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{
-			"status":  "ok",
-			"service": "auth-service",
-		})
-	})
+
+	r.GET("/health", health)
 
 	// public routes
 	r.POST("/register", h.Register)

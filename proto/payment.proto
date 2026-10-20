@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package proto;
+
+option go_package = "github.com/NastaranMotamed/distributed-ecommerce-platform/proto;proto";
+
+message CreatePaymentRequest {
+  int64 order_id = 1;
+  reserved 2, 3, 4; // Owner comes from JWT; pricing comes from Order.
+}
+
+message GetPaymentRequest {
+  int64 payment_id = 1;
+}
+
+message PaymentResponse {
+  int64 payment_id = 1;
+  int64 order_id = 2;
+  int64 user_id = 3;
+  string status = 4;
+  string amount = 5;
+  string currency = 6;
+}
+
+service PaymentService {
+  rpc CreatePayment(CreatePaymentRequest) returns (PaymentResponse);
+  rpc GetPayment(GetPaymentRequest) returns (PaymentResponse);
+}

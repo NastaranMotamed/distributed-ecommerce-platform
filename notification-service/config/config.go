@@ -1,16 +1,13 @@
 package config
 
-import (
-	"log"
-	"strings"
-
-	"github.com/spf13/viper"
-)
+import "errors"
 
 type Config struct {
 	AppName  string `mapstructure:"APP_NAME"`
 	AppPort  string `mapstructure:"APP_PORT"`
 	AppDebug bool   `mapstructure:"APP_DEBUG"`
+
+	DBURL string `mapstructure:"DB_URL"`
 
 	DBHost     string `mapstructure:"DB_HOST"`
 	DBPort     string `mapstructure:"DB_PORT"`
@@ -31,46 +28,83 @@ type Config struct {
 	PaymentFailedRoutingKey    string `mapstructure:"PAYMENT_FAILED_ROUTING_KEY"`
 }
 
-func LoadConfig() Config {
-	viper.SetConfigFile(".env")
-	viper.SetConfigType("env")
-	viper.AutomaticEnv()
-	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+// LoadConfig reads an optional service-local .env file, overridden by process env.
+func LoadConfig() (Config, error) { return loadConfig(".env") }
 
-	viper.SetDefault("APP_NAME", "notification-service")
-	viper.SetDefault("APP_PORT", "8084")
-	viper.SetDefault("APP_DEBUG", false)
-
-	viper.SetDefault("DB_HOST", "localhost")
-	viper.SetDefault("DB_PORT", "5432")
-	viper.SetDefault("DB_USER", "postgres")
-	viper.SetDefault("DB_PASSWORD", "replace_me")
-	viper.SetDefault("DB_NAME", "notification_service")
-	viper.SetDefault("DB_SSLMODE", "disable")
-
-	viper.SetDefault("RABBITMQ_URL", "amqp://guest:replace_me@localhost:5672/")
-	viper.SetDefault("RABBITMQ_EXCHANGE", "ecommerce.events")
-	viper.SetDefault("ORDER_CREATED_QUEUE", "notification_order_created")
-	viper.SetDefault("ORDER_CREATED_ROUTING_KEY", "order.created")
-	viper.SetDefault("PAYMENT_COMPLETED_QUEUE", "notification_payment_completed")
-	viper.SetDefault("PAYMENT_COMPLETED_ROUTING_KEY", "payment.completed")
-	viper.SetDefault("PAYMENT_FAILED_QUEUE", "notification_payment_failed")
-	viper.SetDefault("PAYMENT_FAILED_ROUTING_KEY", "payment.failed")
-
-	if err := viper.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			log.Fatalf("failed to read config: %v", err)
+func loadConfig(path string) (Config, error) {
+	var cfg Config
+	if err := readConfig(path, &cfg, map[string]any{
+		"APP_PORT":                      "8084",
+		"APP_NAME":                      "notification-service",
+		"APP_DEBUG":                     false,
+		"DB_HOST":                       "localhost",
+		"DB_PORT":                       "5432",
+		"DB_USER":                       "postgres",
+		"DB_NAME":                       "notification_service",
+		"DB_SSLMODE":                    "disable",
+		"RABBITMQ_EXCHANGE":             "ecommerce.events",
+		"ORDER_CREATED_QUEUE":           "notification_order_created",
+		"ORDER_CREATED_ROUTING_KEY":     "order.created",
+		"PAYMENT_COMPLETED_ROUTING_KEY": "payment.completed",
+		"PAYMENT_FAILED_ROUTING_KEY":    "payment.failed",
+		"PAYMENT_COMPLETED_QUEUE":       "notification_payment_completed",
+		"PAYMENT_FAILED_QUEUE":          "notification_payment_failed",
+	}); err != nil {
+		return Config{}, err
+	}
+	if err := port("APP_PORT", cfg.AppPort); err != nil {
+		return Config{}, err
+	}
+	if err := jwtSecret(cfg.JWTSecret); err != nil {
+		return Config{}, err
+	}
+	if cfg.DBURL != "" {
+		if err := endpoint("DB_URL", cfg.DBURL, "postgres", "postgresql"); err != nil {
+			return Config{}, err
+		}
+	} else {
+		for _, field := range []struct{ key, value string }{
+			{"DB_HOST", cfg.DBHost}, {"DB_USER", cfg.DBUser}, {"DB_PASSWORD", cfg.DBPassword}, {"DB_NAME", cfg.DBName},
+		} {
+			if err := required(field.key, field.value); err != nil {
+				return Config{}, err
+			}
+		}
+		if err := port("DB_PORT", cfg.DBPort); err != nil {
+			return Config{}, err
+		}
+		switch cfg.DBSSLMode {
+		case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+		default:
+			return Config{}, errors.New("DB_SSLMODE is invalid")
 		}
 	}
-
-	var cfg Config
-	if err := viper.Unmarshal(&cfg); err != nil {
-		log.Fatalf("failed to parse config: %v", err)
+	if err := endpoint("RABBITMQ_URL", cfg.RabbitMQURL, "amqp", "amqps"); err != nil {
+		return Config{}, err
 	}
-
-	if cfg.AppName == "" {
-		cfg.AppName = "notification-service"
+	if err := required("APP_NAME", cfg.AppName); err != nil {
+		return Config{}, err
 	}
-
-	return cfg
+	if err := required("RABBITMQ_EXCHANGE", cfg.RabbitMQExchange); err != nil {
+		return Config{}, err
+	}
+	if err := required("ORDER_CREATED_QUEUE", cfg.OrderCreatedQueue); err != nil {
+		return Config{}, err
+	}
+	if err := required("ORDER_CREATED_ROUTING_KEY", cfg.OrderCreatedRoutingKey); err != nil {
+		return Config{}, err
+	}
+	if err := required("PAYMENT_COMPLETED_ROUTING_KEY", cfg.PaymentCompletedRoutingKey); err != nil {
+		return Config{}, err
+	}
+	if err := required("PAYMENT_FAILED_ROUTING_KEY", cfg.PaymentFailedRoutingKey); err != nil {
+		return Config{}, err
+	}
+	if err := required("PAYMENT_COMPLETED_QUEUE", cfg.PaymentCompletedQueue); err != nil {
+		return Config{}, err
+	}
+	if err := required("PAYMENT_FAILED_QUEUE", cfg.PaymentFailedQueue); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }

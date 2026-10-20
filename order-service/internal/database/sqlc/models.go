@@ -9,18 +9,22 @@ import (
 )
 
 type Order struct {
-	ID          int64
-	UserID      int64
-	Status      string
-	TotalAmount string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID         int64
+	UserID     int64
+	Status     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	TotalMinor int64
+	Currency   string
 }
 
 type OrderItem struct {
-	ID          int64
-	OrderID     int64
-	ProductName string
-	Quantity    int32
-	Price       string
+	ID             int64
+	OrderID        int64
+	ProductName    string
+	Quantity       int32
+	ProductID      int64
+	PriceMinor     int64
+	Currency       string
+	LineTotalMinor int64
 }

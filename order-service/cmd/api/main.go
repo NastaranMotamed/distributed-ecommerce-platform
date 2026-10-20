@@ -5,7 +5,7 @@ import (
 
 	"github.com/NastaranMotamed/order-service/internal/config"
 	"github.com/NastaranMotamed/order-service/internal/db"
-	"github.com/NastaranMotamed/order-service/internal/grpcclient"
+	grpcclient "github.com/NastaranMotamed/order-service/internal/grpc"
 	"github.com/NastaranMotamed/order-service/internal/server"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"

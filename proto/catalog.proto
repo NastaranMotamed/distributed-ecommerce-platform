@@ -1,0 +1,16 @@
+syntax = "proto3";
+package proto;
+option go_package = "github.com/NastaranMotamed/distributed-ecommerce-platform/proto;proto";
+message CatalogProduct {
+  int64 id = 1;
+  string name = 2;
+  int64 price_minor = 3;
+  string currency = 4;
+  bool active = 5;
+}
+message BatchGetProductsRequest { repeated int64 product_ids = 1; }
+message BatchGetProductsResponse { repeated CatalogProduct products = 1; }
+service CatalogService {
+  // Requires a valid user JWT in authorization metadata. Maximum 100 unique IDs.
+  rpc BatchGetProducts(BatchGetProductsRequest) returns (BatchGetProductsResponse);
+}

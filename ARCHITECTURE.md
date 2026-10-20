@@ -4,6 +4,31 @@
 
 This document outlines how services in the distributed e-commerce platform communicate with each other.
 
+## Catalog and authoritative pricing
+
+Five services own five PostgreSQL databases: Auth, Order, Payment, Notification, and Catalog. Catalog HTTP runs on 8085; internal batch gRPC runs on 50052. The older overview diagrams below describe the messaging components; this flow defines the current pricing contract.
+
+```mermaid
+sequenceDiagram
+    Client->>Order: JWT + product_id / quantity only
+    Order->>Auth: ValidateUser (gRPC)
+    Order->>Catalog: BatchGetProducts + caller JWT (gRPC)
+    Catalog->>CatalogDB: One SELECT for consistent product snapshot
+    Catalog-->>Order: ID, name, integer price_minor, currency, active
+    Order->>OrderDB: Atomic order + immutable item snapshots
+    Order-->>Client: Stored order total_minor / currency
+    Client->>Payment: JWT + order_id
+    Payment->>Order: Owned stored order lookup
+    Payment->>PaymentDB: Reserve immutable amount/currency/idempotency key
+    Payment->>Stripe: Stored authoritative minor total / currency
+```
+
+Catalog's repository interface supports fakes and PostgreSQL. HTTP validates bounded input and admin JWT roles before writes. Batch gRPC verifies JWT signature/expiry and positive unique IDs; missing products fail the batch. Order additionally rejects inactive/malformed products, mixed currencies, duplicates, excessive quantities and overflow. All service arithmetic uses int64 minor units; decimal Payment database strings are formatted exactly from integers for compatibility. No cross-database foreign key couples Catalog to Order: item snapshots survive Catalog changes.
+
+Order migration 000002 retains legacy values but uses an explicit `legacy` currency to fail payment closed. PostgreSQL triggers prohibit snapshot updates/deletes and owner/total/currency mutation. Status transitions still work. Down migration refuses destructive conversion. Order events include additive `total_minor` and `currency` fields while retaining the old decimal string amount for existing notification consumers.
+
+Admin role provisioning is an operator responsibility, never a public registration option. Catalog gRPC is private to the development network and requires caller JWTs; production requires TLS/mTLS, limited DB roles and secret management. There is no transactional outbox or atomic lock between Order status reads and Stripe; retries and reconciliation limitations remain.
+
 ## Network Architecture
 
 All services communicate through a shared Docker network: `ecommerce_network`
@@ -47,13 +72,14 @@ Direct service-to-service communication via HTTP.
 
 **Examples:**
 
-- Order Service → Auth Service (user validation)
+- Payment Service → Order Service (owned order lookup)
 - Payment Service → Order Service (order confirmation)
 
 ### gRPC (Internal, Synchronous)
 
 - For low-latency, internal RPC calls between services we add gRPC alongside REST. Currently:
   - `Order Service` calls `Auth Service` via gRPC `ValidateUser` RPC to synchronously validate users before creating orders.
+  - `Order Service` calls `Catalog Service` via authenticated batch gRPC before persisting prices.
   - REST endpoints remain available for external clients; gRPC is only for internal communication.
 
 ### 2. Asynchronous Communication (Message Queue)

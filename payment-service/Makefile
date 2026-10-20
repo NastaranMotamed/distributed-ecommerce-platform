@@ -1,23 +1,24 @@
 APP=payment-service
 SQLC=sqlc
-MIGRATE=go run github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+COMPOSE ?= docker compose
 
 .PHONY: run migrateup migratedown sqlc dockerup dockerdown
 
 run:
 	APP_ENV=local go run ./cmd/api
 
+# Uses PAYMENT_DB_URL from the root Compose environment; no Make URL interpolation.
 migrateup:
-	$(MIGRATE) -path ./migrations -database "postgres://$(DB_USER:postgres):$(DB_PASSWORD:postgres)@$(DB_HOST:localhost):$(DB_PORT:5432)/$(DB_NAME:payment_service)?sslmode=$(DB_SSLMODE:disable)" up
+	@$(MAKE) -C .. db-migrate-payment
 
 migratedown:
-	$(MIGRATE) -path ./migrations -database "postgres://$(DB_USER:postgres):$(DB_PASSWORD:postgres)@$(DB_HOST:localhost):$(DB_PORT:5432)/$(DB_NAME:payment_service)?sslmode=$(DB_SSLMODE:disable)" down 1
+	@cd .. && $(COMPOSE) run --rm migrate-payment down
 
 sqlc:
 	$(SQLC) generate
 
 dockerup:
-	docker-compose up -d --build
+	$(MAKE) -C .. up
 
 dockerdown:
-	docker-compose down
+	$(MAKE) -C .. down

@@ -54,7 +54,7 @@ distributed-ecommerce-platform/
 docker start auth-postgres
 
 migrate -path migrations \
--database "postgres://postgres:replace_me@localhost:5432/authdb?sslmode=disable" up
+-database "postgres://replace_me:replace_me@localhost:5432/authdb?sslmode=disable" up
 
 cd auth-service
 go run cmd/api/main.go

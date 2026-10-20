@@ -1,17 +1,16 @@
 services:
   postgres:
     image: postgres:15-alpine
-    container_name: ecommerce_postgres
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: replace_me
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -20,20 +19,44 @@ services:
 
   rabbitmq:
     image: rabbitmq:3.11-management-alpine
-    container_name: ecommerce_rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: replace_me
+      RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER:?Set RABBITMQ_USER}"
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}"
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      test: ["CMD-SHELL", "su-exec rabbitmq rabbitmq-diagnostics -q check_running && su-exec rabbitmq rabbitmq-diagnostics -q check_port_listener 5672 && su-exec rabbitmq rabbitmq-diagnostics -q check_port_connectivity"]
       interval: 10s
+      timeout: 15s
+      retries: 10
+      start_period: 15s
+    networks:
+      - ecommerce_network
+
+  catalog-service:
+    build:
+      context: .
+      dockerfile: catalog-service/Dockerfile
+    ports:
+      - "127.0.0.1:${APP_PORT_CATALOG:-8085}:${APP_PORT_CATALOG:-8085}"
+    environment:
+      APP_PORT: "${APP_PORT_CATALOG:-8085}"
+      APP_DEBUG: "${APP_DEBUG:-false}"
+      DB_URL: "${CATALOG_DB_URL:?Set CATALOG_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      GRPC_PORT: "50052"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:$${APP_PORT}/health"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - ecommerce_network
 
@@ -41,25 +64,22 @@ services:
     build:
       context: .
       dockerfile: auth-service/Dockerfile
-    container_name: ecommerce_auth_service
     ports:
-      - "8081:8081"
+      - "127.0.0.1:${APP_PORT_AUTH:-8081}:${APP_PORT_AUTH:-8081}"
     environment:
-      APP_PORT: "8081"
-      APP_DEBUG: "${APP_DEBUG}"
-      DB_URL: "${AUTH_DB_URL}"
-      JWT_SECRET: "${JWT_SECRET}"
-      RABBITMQ_URL: "${RABBITMQ_URL}"
-      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      DB_USER: "postgres"
-      DB_PASSWORD: "replace_me"
-      DB_NAME: "auth_service"
-      DB_SSLMODE: "disable"
+      APP_PORT: "${APP_PORT_AUTH:-8081}"
+      APP_DEBUG: "${APP_DEBUG:-false}"
+      DB_URL: "${AUTH_DB_URL:?Set AUTH_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL:?Set RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-ecommerce.events}"
       GRPC_PORT: "50051"
-    volumes:
-      - ./auth-service/.env:/app/.env:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:$${APP_PORT}/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,28 +92,26 @@ services:
     build:
       context: .
       dockerfile: order-service/Dockerfile
-    container_name: ecommerce_order_service
     ports:
-      - "8082:8082"
+      - "127.0.0.1:${APP_PORT_ORDER:-8082}:${APP_PORT_ORDER:-8082}"
     environment:
-      APP_PORT: "8082"
-      APP_DEBUG: "${APP_DEBUG}"
-      DB_URL: "${ORDER_DB_URL}"
-      JWT_SECRET: "${JWT_SECRET}"
-      RABBITMQ_URL: "${RABBITMQ_URL}"
-      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
-      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY}"
-      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY}"
-      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY}"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      DB_USER: "postgres"
-      DB_PASSWORD: "replace_me"
-      DB_NAME: "order_service"
-      DB_SSLMODE: "disable"
+      APP_PORT: "${APP_PORT_ORDER:-8082}"
+      APP_DEBUG: "${APP_DEBUG:-false}"
+      DB_URL: "${ORDER_DB_URL:?Set ORDER_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL:?Set RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-ecommerce.events}"
+      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY:-order.created}"
+      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY:-payment.completed}"
+      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY:-payment.failed}"
       AUTH_GRPC_ADDRESS: "auth-service:50051"
-    volumes:
-      - ./order-service/.env:/app/.env:ro
+      CATALOG_GRPC_ADDRESS: "catalog-service:50052"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:$${APP_PORT}/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,32 +124,30 @@ services:
     build:
       context: .
       dockerfile: payment-service/Dockerfile
-    container_name: ecommerce_payment_service
     ports:
-      - "8083:8083"
+      - "127.0.0.1:${APP_PORT_PAYMENT:-8083}:${APP_PORT_PAYMENT:-8083}"
     environment:
-      APP_NAME: "${APP_NAME_PAYMENT}"
-      APP_PORT: "8083"
-      APP_DEBUG: "${APP_DEBUG}"
-      DB_URL: "${PAYMENT_DB_URL}"
-      JWT_SECRET: "${JWT_SECRET}"
-      RABBITMQ_URL: "${RABBITMQ_URL}"
-      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
-      ORDER_CREATED_QUEUE: "${ORDER_CREATED_QUEUE}"
-      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY}"
-      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY}"
-      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY}"
-      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY}"
-      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET}"
-      STRIPE_CURRENCY: "${STRIPE_CURRENCY}"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      DB_USER: "postgres"
-      DB_PASSWORD: "replace_me"
-      DB_NAME: "payment_service"
-      DB_SSLMODE: "disable"
-    volumes:
-      - ./payment-service/.env:/app/.env:ro
+      APP_NAME: "${APP_NAME_PAYMENT:-payment-service}"
+      APP_PORT: "${APP_PORT_PAYMENT:-8083}"
+      APP_DEBUG: "${APP_DEBUG:-false}"
+      DB_URL: "${PAYMENT_DB_URL:?Set PAYMENT_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL:?Set RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-ecommerce.events}"
+      ORDER_CREATED_QUEUE: "${ORDER_CREATED_QUEUE:-payment_order_created}"
+      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY:-order.created}"
+      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY:-payment.completed}"
+      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY:-payment.failed}"
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET}"
+      STRIPE_CURRENCY: "${STRIPE_CURRENCY:-usd}"
+      ORDER_SERVICE_URL: "${ORDER_SERVICE_URL:-http://order-service:8082}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:$${APP_PORT}/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     depends_on:
       postgres:
         condition: service_healthy
@@ -144,35 +160,112 @@ services:
     build:
       context: .
       dockerfile: notification-service/Dockerfile
-    container_name: ecommerce_notification_service
     ports:
-      - "8084:8084"
+      - "127.0.0.1:${APP_PORT_NOTIFICATION:-8084}:${APP_PORT_NOTIFICATION:-8084}"
     environment:
-      APP_NAME: "${APP_NAME_NOTIFICATION}"
-      APP_PORT: "8084"
-      APP_DEBUG: "${APP_DEBUG}"
-      DB_URL: "${NOTIFICATION_DB_URL}"
-      JWT_SECRET: "${JWT_SECRET}"
-      RABBITMQ_URL: "${RABBITMQ_URL}"
-      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE}"
-      ORDER_CREATED_QUEUE: "${ORDER_CREATED_QUEUE_NOTIFICATION}"
-      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY}"
-      PAYMENT_COMPLETED_QUEUE: "${PAYMENT_COMPLETED_QUEUE}"
-      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY}"
-      PAYMENT_FAILED_QUEUE: "${PAYMENT_FAILED_QUEUE}"
-      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY}"
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      DB_USER: "postgres"
-      DB_PASSWORD: "replace_me"
-      DB_NAME: "notification_service"
-      DB_SSLMODE: "disable"
-    volumes:
-      - ./notification-service/.env:/app/.env:ro
+      APP_NAME: "${APP_NAME_NOTIFICATION:-notification-service}"
+      APP_PORT: "${APP_PORT_NOTIFICATION:-8084}"
+      APP_DEBUG: "${APP_DEBUG:-false}"
+      DB_URL: "${NOTIFICATION_DB_URL:?Set NOTIFICATION_DB_URL}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      RABBITMQ_URL: "${RABBITMQ_URL:?Set RABBITMQ_URL}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-ecommerce.events}"
+      ORDER_CREATED_QUEUE: "${ORDER_CREATED_QUEUE_NOTIFICATION:-notification_order_created}"
+      ORDER_CREATED_ROUTING_KEY: "${ORDER_CREATED_ROUTING_KEY:-order.created}"
+      PAYMENT_COMPLETED_QUEUE: "${PAYMENT_COMPLETED_QUEUE:-notification_payment_completed}"
+      PAYMENT_COMPLETED_ROUTING_KEY: "${PAYMENT_COMPLETED_ROUTING_KEY:-payment.completed}"
+      PAYMENT_FAILED_QUEUE: "${PAYMENT_FAILED_QUEUE:-notification_payment_failed}"
+      PAYMENT_FAILED_ROUTING_KEY: "${PAYMENT_FAILED_ROUTING_KEY:-payment.failed}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:$${APP_PORT}/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  migrate-catalog:
+    image: migrate/migrate:v4.18.3
+    profiles: ["tools"]
+    entrypoint: ["/bin/sh", "/tools/migrate.sh"]
+    command: ["up"]
+    environment:
+      DB_URL: "${CATALOG_DB_URL:?Set CATALOG_DB_URL}"
+    volumes:
+      - ./catalog-service/migrations:/migrations:ro
+      - ./scripts/migrate.sh:/tools/migrate.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  migrate-auth:
+    image: migrate/migrate:v4.18.3
+    profiles: ["tools"]
+    entrypoint: ["/bin/sh", "/tools/migrate.sh"]
+    command: ["up"]
+    environment:
+      DB_URL: "${AUTH_DB_URL:?Set AUTH_DB_URL}"
+    volumes:
+      - ./auth-service/migrations:/migrations:ro
+      - ./scripts/migrate.sh:/tools/migrate.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  migrate-order:
+    image: migrate/migrate:v4.18.3
+    profiles: ["tools"]
+    entrypoint: ["/bin/sh", "/tools/migrate.sh"]
+    command: ["up"]
+    environment:
+      DB_URL: "${ORDER_DB_URL:?Set ORDER_DB_URL}"
+    volumes:
+      - ./order-service/migrations:/migrations:ro
+      - ./scripts/migrate.sh:/tools/migrate.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  migrate-payment:
+    image: migrate/migrate:v4.18.3
+    profiles: ["tools"]
+    entrypoint: ["/bin/sh", "/tools/migrate.sh"]
+    command: ["up"]
+    environment:
+      DB_URL: "${PAYMENT_DB_URL:?Set PAYMENT_DB_URL}"
+    volumes:
+      - ./payment-service/migrations:/migrations:ro
+      - ./scripts/migrate.sh:/tools/migrate.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ecommerce_network
+
+  migrate-notification:
+    image: migrate/migrate:v4.18.3
+    profiles: ["tools"]
+    entrypoint: ["/bin/sh", "/tools/migrate.sh"]
+    command: ["up"]
+    environment:
+      DB_URL: "${NOTIFICATION_DB_URL:?Set NOTIFICATION_DB_URL}"
+    volumes:
+      - ./notification-service/migrations:/migrations:ro
+      - ./scripts/migrate.sh:/tools/migrate.sh:ro
+    depends_on:
+      postgres:
         condition: service_healthy
     networks:
       - ecommerce_network

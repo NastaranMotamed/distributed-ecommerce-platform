@@ -3,7 +3,8 @@ package database
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"net"
+	"net/url"
 
 	"notification-service/config"
 
@@ -11,15 +12,13 @@ import (
 )
 
 func NewDB(ctx context.Context, cfg config.Config) (*sql.DB, error) {
-	dsn := fmt.Sprintf(
-		"postgres://%s:%s@%s:%s/%s?sslmode=%s",
-		cfg.DBUser,
-		cfg.DBPassword,
-		cfg.DBHost,
-		cfg.DBPort,
-		cfg.DBName,
-		cfg.DBSSLMode,
-	)
+	dsn := cfg.DBURL
+	if dsn == "" {
+		u := &url.URL{Scheme: "postgres", User: url.UserPassword(cfg.DBUser, cfg.DBPassword), Host: net.JoinHostPort(cfg.DBHost, cfg.DBPort), Path: "/" + cfg.DBName}
+		query := url.Values{"sslmode": []string{cfg.DBSSLMode}}
+		u.RawQuery = query.Encode()
+		dsn = u.String()
+	}
 
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

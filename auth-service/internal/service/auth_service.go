@@ -9,19 +9,25 @@ import (
 
 	sqlc "github.com/NastaranMotamed/auth-service/internal/database/sqlc"
 	"github.com/NastaranMotamed/auth-service/internal/dto"
-	"github.com/NastaranMotamed/auth-service/internal/repository"
+
 	"github.com/NastaranMotamed/auth-service/internal/token"
 	"golang.org/x/crypto/bcrypt"
 )
 
+type UserRepository interface {
+	GetUserByEmail(context.Context, string) (sqlc.User, error)
+	GetUserByID(context.Context, int64) (sqlc.User, error)
+	CreateUser(context.Context, sqlc.CreateUserParams) (sqlc.User, error)
+}
+
 type AuthService struct {
-	repo        *repository.UserRepository
+	repo        UserRepository
 	tokenMaker  *token.JWTMaker
 	tokenExpiry time.Duration
 }
 
 func NewAuthService(
-	repo *repository.UserRepository,
+	repo UserRepository,
 	tokenMaker *token.JWTMaker,
 	tokenExpiry time.Duration,
 ) *AuthService {
@@ -46,10 +52,7 @@ func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest) err
 		return fmt.Errorf("hash password: %w", err)
 	}
 
-	role := req.Role
-	if role == "" {
-		role = "user"
-	}
+	role := "user" // Public registration never grants administrative privileges.
 
 	_, err = s.repo.CreateUser(ctx, sqlc.CreateUserParams{
 		Email:        req.Email,

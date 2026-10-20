@@ -5,8 +5,8 @@ services:
     image: postgres:16
     container_name: order-postgres
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: replace_me
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
       POSTGRES_DB: orderdb
     ports:
       - "5433:5432"

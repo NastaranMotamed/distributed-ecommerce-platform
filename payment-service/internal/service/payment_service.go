@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"payment-service/internal/money"
+	"payment-service/internal/orderclient"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -24,7 +27,8 @@ const (
 )
 
 type StripeClient interface {
-	CreatePaymentIntent(ctx context.Context, amount string, currency string, orderID int64, userID int64, paymentMethodID string) (*stripe.PaymentIntent, error)
+	CreatePaymentIntent(ctx context.Context, amount int64, currency string, orderID int64, userID int64, idempotencyKey string) (*stripe.PaymentIntent, error)
+	RetrievePaymentIntent(context.Context, string) (*stripe.PaymentIntent, error)
 	VerifyWebhookSignature(payload []byte, signatureHeader string) (stripe.Event, error)
 }
 
@@ -34,94 +38,97 @@ type PaymentService struct {
 	publisher       sharedMessaging.Publisher
 	logger          *logrus.Entry
 	defaultCurrency string
+	orders          orderclient.Client
 }
 
-func NewPaymentService(repo repository.PaymentRepository, stripeClient StripeClient, publisher sharedMessaging.Publisher, logger *logrus.Logger, defaultCurrency string) *PaymentService {
+func NewPaymentService(repo repository.PaymentRepository, stripeClient StripeClient, publisher sharedMessaging.Publisher, logger *logrus.Logger, defaultCurrency string, orders orderclient.Client) *PaymentService {
 	return &PaymentService{
 		repo:            repo,
 		stripeClient:    stripeClient,
 		publisher:       publisher,
 		logger:          logger.WithField("component", "payment_service"),
 		defaultCurrency: defaultCurrency,
+		orders:          orders,
 	}
 }
 
-func (s *PaymentService) CreatePayment(ctx context.Context, req dto.CreatePaymentRequest) (*dto.PaymentResponse, error) {
-	if req.Currency == "" {
-		req.Currency = s.defaultCurrency
+func (s *PaymentService) CreatePayment(ctx context.Context, req dto.CreatePaymentRequest, bearer string) (*dto.PaymentResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if req.UserID <= 0 || bearer == "" {
+		return nil, orderclient.Failure(401, "authentication required")
 	}
-
-	paymentIntent, err := s.stripeClient.CreatePaymentIntent(ctx, req.Amount, req.Currency, req.OrderID, req.UserID, req.PaymentMethodID)
+	if req.PaymentMethodID != "" {
+		return nil, orderclient.Failure(400, "confirm payment on the client using the returned client secret")
+	}
+	if req.OrderID <= 0 {
+		return nil, orderclient.Failure(400, "invalid order id")
+	}
+	if req.Amount != "" || req.Currency != "" {
+		return nil, orderclient.Failure(400, "payment pricing is determined by the order")
+	}
+	if s.orders == nil {
+		return nil, orderclient.Failure(503, "order service unavailable")
+	}
+	order, err := s.orders.GetOrder(ctx, bearer, req.OrderID)
 	if err != nil {
-		s.logger.WithError(err).Error("stripe create payment intent failed")
-		return nil, fmt.Errorf("failed to create payment intent: %w", err)
+		return nil, err
 	}
-
-	payment, err := s.repo.CreatePayment(ctx, db.CreatePaymentParams{
-		OrderID:               req.OrderID,
-		UserID:                req.UserID,
-		Amount:                req.Amount,
-		Currency:              req.Currency,
-		StripePaymentIntentID: paymentIntent.ID,
-		Status:                statusPending,
-		FailureReason:         sql.NullString{String: "", Valid: false},
-	})
+	if order.UserID != req.UserID {
+		return nil, orderclient.Failure(403, "order access denied")
+	}
+	if order.Status != "pending_payment" {
+		return nil, orderclient.Failure(409, "order is not payable")
+	}
+	amount := order.TotalMinor
+	if !money.Payable(amount, order.Currency) {
+		return nil, orderclient.Failure(409, "order total is not payable")
+	}
+	existing, err := s.repo.GetPaymentByOrderID(ctx, req.OrderID)
+	if err == nil {
+		if existing.UserID != req.UserID {
+			return nil, orderclient.Failure(403, "payment access denied")
+		}
+		existingAmount, parseErr := money.MinorUnits(existing.Amount)
+		if parseErr != nil || existingAmount != amount || existing.Currency != order.Currency {
+			return nil, orderclient.Failure(409, "existing payment requires reconciliation")
+		}
+		response := mapPaymentResponse(existing)
+		if existing.Status == statusPending {
+			intent, err := s.stripeClient.RetrievePaymentIntent(ctx, existing.StripePaymentIntentID)
+			if err != nil {
+				return nil, orderclient.Failure(502, "payment provider unavailable")
+			}
+			response.ClientSecret = intent.ClientSecret
+		}
+		return response, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, orderclient.Failure(503, "payment storage unavailable")
+	}
+	key, err := s.repo.ReserveAttempt(ctx, req.OrderID, req.UserID, amount, order.Currency)
 	if err != nil {
-		s.logger.WithError(err).Error("create payment record failed")
-		return nil, fmt.Errorf("failed to save payment record: %w", err)
+		if errors.Is(err, repository.ErrAttemptConflict) {
+			return nil, orderclient.Failure(409, "payment attempt requires reconciliation")
+		}
+		return nil, orderclient.Failure(503, "payment storage unavailable")
 	}
-
-	return &dto.PaymentResponse{
-		ID:                    payment.ID,
-		OrderID:               payment.OrderID,
-		UserID:                payment.UserID,
-		Amount:                payment.Amount,
-		Currency:              payment.Currency,
-		StripePaymentIntentID: payment.StripePaymentIntentID,
-		Status:                payment.Status,
-		ClientSecret:          paymentIntent.ClientSecret,
-		CreatedAt:             payment.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:             payment.UpdatedAt.Format(time.RFC3339),
-	}, nil
+	intent, err := s.stripeClient.CreatePaymentIntent(ctx, amount, order.Currency, req.OrderID, req.UserID, key)
+	if err != nil {
+		return nil, orderclient.Failure(502, "payment provider unavailable")
+	}
+	payment, err := s.repo.CreatePayment(ctx, db.CreatePaymentParams{OrderID: req.OrderID, UserID: req.UserID, Amount: fmt.Sprintf("%d.%02d", amount/100, amount%100), Currency: order.Currency, StripePaymentIntentID: intent.ID, Status: statusPending})
+	if err != nil {
+		return nil, orderclient.Failure(503, "payment storage unavailable")
+	}
+	response := mapPaymentResponse(payment)
+	response.ClientSecret = intent.ClientSecret
+	return response, nil
 }
 
+// Events have no authenticated owner token. Payment creation is exclusively an HTTP operation.
 func (s *PaymentService) HandleOrderCreated(ctx context.Context, event events.OrderCreatedEvent) error {
-	s.logger.WithFields(logrus.Fields{
-		"order_id": event.OrderID,
-		"user_id":  event.UserID,
-		"amount":   event.Amount,
-	}).Info("handling order.created event")
-
-	currency := s.defaultCurrency
-	if currency == "" {
-		currency = "usd"
-	}
-
-	paymentIntent, err := s.stripeClient.CreatePaymentIntent(ctx, event.Amount, currency, event.OrderID, event.UserID, "")
-	if err != nil {
-		s.logger.WithError(err).Error("failed to create stripe payment intent for order.created")
-		return fmt.Errorf("stripe payment intent creation failed: %w", err)
-	}
-
-	_, err = s.repo.CreatePayment(ctx, db.CreatePaymentParams{
-		OrderID:               event.OrderID,
-		UserID:                event.UserID,
-		Amount:                event.Amount,
-		Currency:              currency,
-		StripePaymentIntentID: paymentIntent.ID,
-		Status:                statusPending,
-		FailureReason:         sql.NullString{String: "", Valid: false},
-	})
-	if err != nil {
-		s.logger.WithError(err).Error("failed to persist payment record for order.created")
-		return fmt.Errorf("payment persistence failed: %w", err)
-	}
-
-	s.logger.WithFields(logrus.Fields{
-		"order_id":              event.OrderID,
-		"stripe_payment_intent": paymentIntent.ID,
-	}).Info("created pending payment record for order.created event")
-
+	s.logger.WithField("order_id", event.OrderID).Info("order observed; awaiting authenticated payment request")
 	return nil
 }
 

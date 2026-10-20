@@ -32,7 +32,7 @@ func JWTAuthMiddleware(secret string, logger *logrus.Logger) gin.HandlerFunc {
 
 		token, err := jwt.ParseWithClaims(parts[1], &Claims{}, func(token *jwt.Token) (interface{}, error) {
 			return []byte(secret), nil
-		})
+		}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 		if err != nil || !token.Valid {
 			logger.WithError(err).Warn("invalid jwt token")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "error": "invalid token"})
@@ -40,7 +40,7 @@ func JWTAuthMiddleware(secret string, logger *logrus.Logger) gin.HandlerFunc {
 		}
 
 		claims, ok := token.Claims.(*Claims)
-		if !ok || claims.UserID == 0 {
+		if !ok || claims.UserID <= 0 {
 			logger.Warn("invalid jwt claims")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "error": "invalid token claims"})
 			return

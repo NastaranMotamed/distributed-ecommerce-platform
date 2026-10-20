@@ -19,7 +19,11 @@ type Server struct {
 }
 
 func NewServer(cfg config.Config) *Server {
+	if !cfg.AppDebug {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	r := gin.Default()
+	r.SetTrustedProxies(nil)
 
 	// DB
 	dbConn := db.NewDB(cfg.DBURL)
@@ -32,7 +36,7 @@ func NewServer(cfg config.Config) *Server {
 	h := handler.NewHandler(svc)
 
 	// Routes
-	routes.RegisterAuthRoutes(r, h, jwtMaker)
+	routes.RegisterAuthRoutes(r, h, jwtMaker, gin.WrapF(healthHandler(dbConn.PingContext)))
 
 	return &Server{
 		router: r,

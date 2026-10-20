@@ -187,8 +187,8 @@ docker-compose exec rabbitmq rabbitmq-diagnostics ping
 
 # Check RabbitMQ Management UI
 # URL: http://localhost:15672
-# Username: guest
-# Password: guest
+# Username: use your local RABBITMQ_USER
+# Password: use your local RABBITMQ_PASSWORD
 ```
 
 ---
@@ -203,7 +203,7 @@ make db-migrate
 
 # Or manually
 migrate -path payment-service/migrations \
-  -database "postgresql://postgres:replace_me@localhost:5432/payment_service?sslmode=disable" up
+  -database "postgresql://replace_me:replace_me@localhost:5432/payment_service?sslmode=disable" up
 ```
 
 ### Database Access
@@ -510,3 +510,7 @@ For more information, see:
 - [README.md](README.md) - Main documentation
 - [ARCHITECTURE.md](ARCHITECTURE.md) - Service architecture
 - [.env.example](.env.example) - Configuration template
+
+## Catalog verification
+
+`make verify` checks all seven Go modules. `make proto-verify` verifies generated Auth/Catalog bindings and all proto schemas. `python3 scripts/catalog-integration.py` builds all five images and runs isolated database/messaging/service verification with no real Stripe calls. `make db-migrate-catalog` migrates the Catalog database. `make health` includes Catalog on port 8085. See README for the product_id/quantity-only Order API and admin Catalog endpoints.

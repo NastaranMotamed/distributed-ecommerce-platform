@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"shared/health"
 	"syscall"
 	"time"
 
@@ -24,7 +27,10 @@ import (
 )
 
 func main() {
-	cfg := config.LoadConfig()
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
 	logger := newLogger(cfg)
 	logger.Info("starting notification-service")
 
@@ -52,6 +58,12 @@ func main() {
 
 	notificationService := service.NewNotificationService(repo, logger)
 	notificationHandler := handler.NewNotificationHandler(notificationService, logger)
+	notificationHandler.HealthChecks = []health.Check{dbConn.PingContext, func(context.Context) error {
+		if rabbitClient.Connection.Conn.IsClosed() || rabbitClient.Connection.Channel.IsClosed() {
+			return errors.New("broker unavailable")
+		}
+		return nil
+	}}
 	router := server.NewServer(cfg, notificationHandler, logger)
 
 	go func() {

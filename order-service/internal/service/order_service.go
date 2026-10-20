@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
+	pb "github.com/NastaranMotamed/distributed-ecommerce-platform/proto"
 
 	sharedMessaging "github.com/NastaranMotamed/distributed-ecommerce-platform/shared/messaging"
 
@@ -12,8 +12,6 @@ import (
 	sqlc "github.com/NastaranMotamed/order-service/internal/database/sqlc"
 	"github.com/NastaranMotamed/order-service/internal/dto"
 	"github.com/NastaranMotamed/order-service/internal/events"
-	"github.com/NastaranMotamed/order-service/internal/grpcclient"
-	"github.com/NastaranMotamed/order-service/internal/repository"
 )
 
 type OrderStatus string
@@ -27,18 +25,38 @@ const (
 	OrderStatusCancelled      OrderStatus = "cancelled"
 )
 
+type OrderRepository interface {
+	CreateOrderTx(context.Context, sqlc.CreateOrderParams, []sqlc.CreateOrderItemParams) (sqlc.Order, []sqlc.OrderItem, error)
+	GetOrderByID(context.Context, int64) (sqlc.Order, error)
+	ListOrderItemsByOrderID(context.Context, int64) ([]sqlc.OrderItem, error)
+	ListOrdersByUser(context.Context, int64) ([]sqlc.Order, error)
+	UpdateOrderStatus(context.Context, sqlc.UpdateOrderStatusParams) (sqlc.Order, error)
+}
+type AuthClient interface {
+	ValidateUser(context.Context, int64) (*pb.ValidateUserResponse, error)
+}
+type CatalogClient interface {
+	BatchGetProducts(context.Context, []int64) ([]*pb.CatalogProduct, error)
+}
 type OrderService struct {
-	repo       *repository.OrderRepository
+	catalog    CatalogClient
+	repo       OrderRepository
 	publisher  events.Publisher
-	authClient *grpcclient.Client
+	authClient AuthClient
 }
 
 func NewOrderService(
-	repo *repository.OrderRepository,
+	repo OrderRepository,
 	publisher events.Publisher,
-	authClient *grpcclient.Client,
+	authClient AuthClient,
+	catalog ...CatalogClient,
 ) *OrderService {
+	var prices CatalogClient
+	if len(catalog) > 0 {
+		prices = catalog[0]
+	}
 	return &OrderService{
+		catalog:    prices,
 		repo:       repo,
 		publisher:  publisher,
 		authClient: authClient,
@@ -73,41 +91,63 @@ func (s *OrderService) CreateOrder(
 		return sqlc.Order{}, nil, fmt.Errorf("order must have at least one item")
 	}
 
-	var total float64
-	items := make([]sqlc.CreateOrderItemParams, 0, len(req.Items))
-
+	if len(req.Items) > 100 || s.catalog == nil {
+		return sqlc.Order{}, nil, fmt.Errorf("catalog unavailable or too many items")
+	}
+	ids := make([]int64, 0, len(req.Items))
+	seen := map[int64]bool{}
 	for _, item := range req.Items {
-		if item.ProductName == "" {
-			return sqlc.Order{}, nil, fmt.Errorf("product name is required")
+		if item.ProductID <= 0 || item.Quantity <= 0 || item.Quantity > 100000 || seen[item.ProductID] {
+			return sqlc.Order{}, nil, fmt.Errorf("items require unique product IDs and quantity between 1 and 100000")
 		}
-
-		if item.Quantity <= 0 {
-			return sqlc.Order{}, nil, fmt.Errorf("quantity must be greater than zero")
-		}
-
-		price, err := strconv.ParseFloat(item.Price, 64)
-		if err != nil {
-			return sqlc.Order{}, nil, fmt.Errorf("invalid item price")
-		}
-
-		if price < 0 {
-			return sqlc.Order{}, nil, fmt.Errorf("price cannot be negative")
-		}
-
-		total += float64(item.Quantity) * price
-
-		items = append(items, sqlc.CreateOrderItemParams{
-			ProductName: item.ProductName,
-			Quantity:    item.Quantity,
-			Price:       item.Price,
-		})
+		seen[item.ProductID] = true
+		ids = append(ids, item.ProductID)
 	}
-
-	orderArg := sqlc.CreateOrderParams{
-		UserID:      req.UserID,
-		Status:      string(OrderStatusPendingPayment),
-		TotalAmount: fmt.Sprintf("%.2f", total),
+	products, err := s.catalog.BatchGetProducts(ctx, ids)
+	if err != nil {
+		return sqlc.Order{}, nil, fmt.Errorf("catalog lookup failed")
 	}
+	byID := map[int64]*pb.CatalogProduct{}
+	for _, p := range products {
+		if p == nil || !seen[p.Id] || byID[p.Id] != nil {
+			return sqlc.Order{}, nil, fmt.Errorf("invalid catalog response")
+		}
+		byID[p.Id] = p
+	}
+	var total int64
+	currency := ""
+	items := make([]sqlc.CreateOrderItemParams, 0, len(req.Items))
+	for _, item := range req.Items {
+		p := byID[item.ProductID]
+		if p == nil || !p.Active || p.Name == "" || p.PriceMinor <= 0 || p.PriceMinor > 99999999 {
+			return sqlc.Order{}, nil, fmt.Errorf("product unavailable")
+		}
+		switch p.Currency {
+		case "usd", "cad", "eur", "gbp":
+		default:
+			return sqlc.Order{}, nil, fmt.Errorf("unsupported product currency")
+		}
+		if currency == "" {
+			currency = p.Currency
+		}
+		if currency != p.Currency {
+			return sqlc.Order{}, nil, fmt.Errorf("mixed currencies are not supported")
+		}
+		// Bound before multiplication and addition: no overflow and no unpayable Stripe-sized order.
+		if p.PriceMinor > 99999999/int64(item.Quantity) {
+			return sqlc.Order{}, nil, fmt.Errorf("order total exceeds limit")
+		}
+		line := p.PriceMinor * int64(item.Quantity)
+		if total > 99999999-line {
+			return sqlc.Order{}, nil, fmt.Errorf("order total exceeds limit")
+		}
+		total += line
+		items = append(items, sqlc.CreateOrderItemParams{ProductID: p.Id, ProductName: p.Name, PriceMinor: p.PriceMinor, Currency: p.Currency, Quantity: item.Quantity, LineTotalMinor: line})
+	}
+	if total < 100 {
+		return sqlc.Order{}, nil, fmt.Errorf("order total must be at least 100 minor units")
+	}
+	orderArg := sqlc.CreateOrderParams{UserID: req.UserID, Status: string(OrderStatusPendingPayment), TotalMinor: total, Currency: currency}
 
 	order, createdItems, err := s.repo.CreateOrderTx(ctx, orderArg, items)
 	if err != nil {
@@ -115,9 +155,10 @@ func (s *OrderService) CreateOrder(
 	}
 
 	event := sharedEvents.OrderCreatedEvent{
-		OrderID: order.ID,
-		UserID:  order.UserID,
-		Amount:  order.TotalAmount,
+		OrderID:    order.ID,
+		UserID:     order.UserID,
+		Amount:     fmt.Sprintf("%d.%02d", order.TotalMinor/100, order.TotalMinor%100),
+		TotalMinor: order.TotalMinor, Currency: order.Currency,
 	}
 
 	body, err := json.Marshal(event)

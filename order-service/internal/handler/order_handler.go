@@ -1,6 +1,11 @@
 package handler
 
 import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"google.golang.org/grpc/metadata"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -24,7 +29,7 @@ func getUserIDFromContext(c *gin.Context) (int64, bool) {
 	}
 
 	userID, ok := userIDValue.(int64)
-	if !ok {
+	if !ok || userID <= 0 {
 		return 0, false
 	}
 
@@ -39,14 +44,20 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 	}
 
 	var req dto.CreateOrderRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid order input"})
 		return
 	}
 
+	if dec.Decode(&struct{}{}) != io.EOF {
+		c.JSON(400, gin.H{"error": "expected one JSON object"})
+		return
+	}
 	req.UserID = userID
 
-	order, items, err := h.service.CreateOrder(c.Request.Context(), req)
+	order, items, err := h.service.CreateOrder(metadata.AppendToOutgoingContext(c.Request.Context(), "authorization", c.GetHeader("Authorization")), req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -60,7 +71,7 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 }
 
 func (h *OrderHandler) GetOrder(c *gin.Context) {
-	_, ok := getUserIDFromContext(c)
+	userID, ok := getUserIDFromContext(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found in context"})
 		return
@@ -74,10 +85,18 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 
 	order, items, err := h.service.GetOrder(c.Request.Context(), orderID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(404, gin.H{"error": "order not found"})
+		} else {
+			c.JSON(503, gin.H{"error": "order service unavailable"})
+		}
 		return
 	}
 
+	if order.UserID != userID && c.GetString("role") != "admin" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "order access denied"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"order": order,
 		"items": items,
